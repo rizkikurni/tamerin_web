@@ -6,6 +6,7 @@ use App\Actions\ManualReminders\CompleteManualReminder;
 use App\Actions\ManualReminders\CreateManualReminder;
 use App\Actions\ManualReminders\DismissManualReminder;
 use App\Actions\Transactions\RecordTransaction;
+use App\Actions\Transactions\UpdateTransactionDate;
 use App\Actions\Transactions\VoidTransaction;
 use App\Enums\BudgetUsageStatus;
 use App\Enums\CategoryType;
@@ -37,6 +38,7 @@ class HandleTelegramUpdate
         private TelegramBotClient $botClient,
         private TelegramMessageParser $messageParser,
         private RecordTransaction $recordTransaction,
+        private UpdateTransactionDate $updateTransactionDate,
         private VoidTransaction $voidTransaction,
         private CreateManualReminder $createManualReminder,
         private CompleteManualReminder $completeManualReminder,
@@ -260,6 +262,7 @@ class HandleTelegramUpdate
             $accounts,
             $categories,
             $connection->default_account_id,
+            Carbon::today(),
         );
 
         if ($parsed === null) {
@@ -268,7 +271,7 @@ class HandleTelegramUpdate
                 "💡 Format belum dikenali.\n\n"
                 ."<b>Contoh cepat:</b>\n"
                 ."• <code>13rb warteg</code>\n"
-                ."• <code>- 25k bensin @bri</code>\n"
+                ."• <code>kemarin 25k bensin @bri</code>\n"
                 ."• <code>+ 5jt gaji @bca</code>\n"
                 ."• <code>tf 200rb bri ke gopay</code>\n\n"
                 .'Ketik /bantuan untuk panduan lengkap.',
@@ -280,6 +283,7 @@ class HandleTelegramUpdate
         $draft = [
             'type' => $parsed['type']->value,
             'amount' => $parsed['amount'],
+            'transacted_on' => $parsed['transacted_on'] ?? Carbon::today()->toDateString(),
             'note' => $parsed['note'],
             'account_id' => $parsed['account_id'],
             'destination_account_id' => $parsed['destination_account_id'],
@@ -306,6 +310,9 @@ class HandleTelegramUpdate
     ): void {
         $type = TransactionType::tryFrom((string) ($draft['type'] ?? 'expense')) ?? TransactionType::Expense;
         $amount = (int) ($draft['amount'] ?? 0);
+        $transactedOn = isset($draft['transacted_on']) && is_string($draft['transacted_on']) && $draft['transacted_on'] !== ''
+            ? $draft['transacted_on']
+            : Carbon::today()->toDateString();
         $note = isset($draft['note']) && is_string($draft['note']) ? $draft['note'] : null;
         $accountId = isset($draft['account_id']) && is_string($draft['account_id']) ? $draft['account_id'] : null;
         $destinationId = isset($draft['destination_account_id']) && is_string($draft['destination_account_id'])
@@ -388,7 +395,7 @@ class HandleTelegramUpdate
             $transaction = $this->recordTransaction->handle($user, [
                 'type' => $type->value,
                 'amount' => $amount,
-                'transacted_on' => Carbon::today()->toDateString(),
+                'transacted_on' => $transactedOn,
                 'account_id' => $accountId,
                 'destination_account_id' => $type === TransactionType::Transfer ? $destinationId : null,
                 'category_id' => $type === TransactionType::Transfer ? null : $categoryId,
@@ -407,22 +414,7 @@ class HandleTelegramUpdate
         $transaction->load(['account', 'destinationAccount', 'category']);
 
         $receipt = $this->buildTransactionReceipt($user, $transaction);
-        $actionRow = [
-            [
-                'text' => '↩️ Batalkan Transaksi',
-                'callback_data' => "void:{$transaction->id}",
-            ],
-        ];
-        $detailUrl = route('transactions.show', $transaction);
-
-        if ($this->isPublicHttpsUrl($detailUrl)) {
-            $actionRow[] = [
-                'text' => '🔗 Detail Web',
-                'url' => $detailUrl,
-            ];
-        }
-
-        $keyboard = [$actionRow];
+        $keyboard = $this->buildTransactionReceiptKeyboard($transaction);
 
         $this->replyOrEdit($chatId, $editMessageId, $receipt, $keyboard);
     }
@@ -481,6 +473,12 @@ class HandleTelegramUpdate
 
         if (str_starts_with($data, 'acc:') || str_starts_with($data, 'dst:') || str_starts_with($data, 'cat:')) {
             $this->handleDraftSelectionCallback($connection, $user, $callbackId, $chatId, $messageId, $data);
+
+            return;
+        }
+
+        if (str_starts_with($data, 'dt:') || str_starts_with($data, 'ds:') || str_starts_with($data, 'db:')) {
+            $this->handleTransactionDateCallback($user, $callbackId, $chatId, $messageId, $data, $updateId);
 
             return;
         }
@@ -547,6 +545,123 @@ class HandleTelegramUpdate
 
         $this->botClient->answerCallbackQuery($callbackId);
         $this->advanceOrCommitDraft($connection, $user, $chatId, $messageId, $draft, $accounts, $categories);
+    }
+
+    private function handleTransactionDateCallback(
+        User $user,
+        string $callbackId,
+        string $chatId,
+        ?int $messageId,
+        string $data,
+        int $updateId,
+    ): void {
+        if (str_starts_with($data, 'dt:') || str_starts_with($data, 'db:')) {
+            $transactionId = substr($data, 3);
+            $transaction = Transaction::query()
+                ->whereBelongsTo($user)
+                ->whereKey($transactionId)
+                ->with(['account', 'destinationAccount', 'category'])
+                ->first();
+
+            if ($transaction === null || $transaction->status === TransactionStatus::Voided) {
+                $this->botClient->answerCallbackQuery($callbackId, 'Transaksi tidak dapat diubah.');
+
+                return;
+            }
+
+            if ($transaction->obligationSettlement()->exists()) {
+                $this->botClient->answerCallbackQuery(
+                    $callbackId,
+                    'Tanggal pelunasan utang/piutang tidak dapat diubah langsung.',
+                );
+
+                return;
+            }
+
+            $this->botClient->answerCallbackQuery($callbackId);
+
+            if (str_starts_with($data, 'db:')) {
+                $this->replyOrEdit(
+                    $chatId,
+                    $messageId,
+                    $this->buildTransactionReceipt($user, $transaction),
+                    $this->buildTransactionReceiptKeyboard($transaction),
+                );
+
+                return;
+            }
+
+            $keyboard = [
+                [
+                    ['text' => '📅 Hari Ini', 'callback_data' => "ds:{$transaction->id}:0"],
+                    ['text' => '⏪ Kemarin', 'callback_data' => "ds:{$transaction->id}:1"],
+                ],
+                [
+                    ['text' => '2 Hari Lalu', 'callback_data' => "ds:{$transaction->id}:2"],
+                    ['text' => '3 Hari Lalu', 'callback_data' => "ds:{$transaction->id}:3"],
+                ],
+                [
+                    ['text' => '1 Minggu Lalu', 'callback_data' => "ds:{$transaction->id}:7"],
+                    ['text' => '« Kembali', 'callback_data' => "db:{$transaction->id}"],
+                ],
+            ];
+
+            $this->replyOrEdit(
+                $chatId,
+                $messageId,
+                $this->buildTransactionReceipt($user, $transaction)."\n\n📅 <b>Pilih tanggal transaksi baru:</b>",
+                $keyboard,
+            );
+
+            return;
+        }
+
+        $parts = explode(':', $data, 3);
+
+        if (count($parts) !== 3 || ! is_numeric($parts[2])) {
+            $this->botClient->answerCallbackQuery($callbackId, 'Pilihan tanggal tidak valid.');
+
+            return;
+        }
+
+        $transactionId = $parts[1];
+        $daysAgo = max(0, min(60, (int) $parts[2]));
+
+        $transaction = Transaction::query()
+            ->whereBelongsTo($user)
+            ->whereKey($transactionId)
+            ->first();
+
+        if ($transaction === null) {
+            $this->botClient->answerCallbackQuery($callbackId, 'Transaksi tidak ditemukan.');
+
+            return;
+        }
+
+        $newDate = Carbon::today()->subDays($daysAgo)->toDateString();
+
+        try {
+            $updated = $this->updateTransactionDate->handle(
+                transaction: $transaction,
+                actor: $user,
+                transactedOn: $newDate,
+                requestId: 'tg-date:'.($updateId > 0 ? $updateId : uniqid()),
+            );
+        } catch (ValidationException $exception) {
+            $firstError = (string) collect($exception->errors())->flatten()->first();
+            $this->botClient->answerCallbackQuery($callbackId, $firstError);
+
+            return;
+        }
+
+        $updated->load(['account', 'destinationAccount', 'category']);
+        $this->botClient->answerCallbackQuery($callbackId, 'Tanggal transaksi diperbarui.');
+        $this->replyOrEdit(
+            $chatId,
+            $messageId,
+            $this->buildTransactionReceipt($user, $updated),
+            $this->buildTransactionReceiptKeyboard($updated),
+        );
     }
 
     private function handleVoidCallback(
@@ -847,6 +962,7 @@ class HandleTelegramUpdate
         $lines = [
             $typeLabel,
             'Nominal: <b>'.$amountPrefix.$this->formatRupiah($transaction->amount).'</b>',
+            'Tanggal: <b>'.$transaction->transacted_on->format('d M Y').'</b>',
         ];
 
         if ($transaction->type === TransactionType::Transfer) {
@@ -877,6 +993,37 @@ class HandleTelegramUpdate
         }
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * @return InlineKeyboard
+     */
+    private function buildTransactionReceiptKeyboard(Transaction $transaction): array
+    {
+        $primaryRow = [
+            [
+                'text' => '📅 Ubah Tanggal',
+                'callback_data' => "dt:{$transaction->id}",
+            ],
+            [
+                'text' => '↩️ Batalkan Transaksi',
+                'callback_data' => "void:{$transaction->id}",
+            ],
+        ];
+
+        $rows = [$primaryRow];
+        $detailUrl = route('transactions.show', $transaction);
+
+        if ($this->isPublicHttpsUrl($detailUrl)) {
+            $rows[] = [
+                [
+                    'text' => '🔗 Detail Web',
+                    'url' => $detailUrl,
+                ],
+            ];
+        }
+
+        return $rows;
     }
 
     /**
@@ -990,7 +1137,7 @@ class HandleTelegramUpdate
             '🤖 <b>Panduan Cepat Bot Tamerin</b>',
             '',
             '<b>1. Catat Transaksi Langsung (Ketik Chat):</b>',
-            '• Pengeluaran: <code>13rb warteg</code> atau <code>- 25k bensin @bri</code>',
+            '• Pengeluaran: <code>13rb warteg</code> atau <code>kemarin 25k bensin @bri</code>',
             '• Pemasukan: <code>+ 5jt gaji @bca</code> atau <code>masuk 500rb bonus</code>',
             '• Transfer: <code>tf 200rb bri ke gopay</code>',
             '<i>(Jika akun/kategori belum disebut, bot akan menampilkan tombol pilihan)</i>',

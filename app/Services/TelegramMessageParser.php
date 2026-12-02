@@ -15,6 +15,7 @@ use Illuminate\Support\Str;
  * @phpstan-type ParsedTelegramTransaction array{
  *     type: TransactionType,
  *     amount: int,
+ *     transacted_on: string|null,
  *     note: string|null,
  *     account_id: string|null,
  *     destination_account_id: string|null,
@@ -54,6 +55,7 @@ final class TelegramMessageParser
         Collection $accounts,
         Collection $categories,
         ?string $defaultAccountId = null,
+        ?CarbonInterface $today = null,
     ): ?array {
         $text = trim(preg_replace('/\s+/', ' ', $rawText) ?? '');
 
@@ -61,7 +63,16 @@ final class TelegramMessageParser
             return null;
         }
 
-        [$type, $body] = $this->extractTransactionType($text);
+        $baseDate = $today !== null
+            ? Carbon::parse($today)->startOfDay()
+            : Carbon::today();
+        [$transactedOn, $textWithoutDate] = $this->extractLeadingDate($text, $baseDate);
+        [$type, $body] = $this->extractTransactionType($textWithoutDate);
+
+        if ($transactedOn === null) {
+            [$transactedOn, $body] = $this->extractLeadingDate($body, $baseDate);
+        }
+
         [$amount, $remainingText] = $this->extractAmount($body);
 
         if ($amount === null || $amount <= 0) {
@@ -69,7 +80,13 @@ final class TelegramMessageParser
         }
 
         if ($type === TransactionType::Transfer) {
-            return $this->parseTransferDetails($amount, $remainingText, $accounts, $defaultAccountId);
+            return $this->parseTransferDetails(
+                $amount,
+                $transactedOn,
+                $remainingText,
+                $accounts,
+                $defaultAccountId,
+            );
         }
 
         [$accountId, $remainingAfterAccount] = $this->extractAccountMatch(
@@ -86,6 +103,7 @@ final class TelegramMessageParser
         return [
             'type' => $type,
             'amount' => $amount,
+            'transacted_on' => $transactedOn,
             'note' => $cleanNote !== '' ? Str::limit($cleanNote, 500, '') : null,
             'account_id' => $accountId,
             'destination_account_id' => null,
@@ -225,11 +243,46 @@ final class TelegramMessageParser
     }
 
     /**
+     * @return array{0: string|null, 1: string}
+     */
+    private function extractLeadingDate(string $text, Carbon $baseDate): array
+    {
+        if (preg_match('/^hari\s+ini\b\s+(.+)$/iu', $text, $matches) === 1) {
+            return [$baseDate->toDateString(), trim($matches[1])];
+        }
+
+        if (preg_match('/^kemarin\b\s+(.+)$/iu', $text, $matches) === 1) {
+            return [$baseDate->copy()->subDay()->toDateString(), trim($matches[1])];
+        }
+
+        if (preg_match('/^(\d{1,2})\s+hari\s+(?:yang\s+)?lalu\b\s+(.+)$/iu', $text, $matches) === 1) {
+            $daysAgo = max(1, min(60, (int) $matches[1]));
+
+            return [$baseDate->copy()->subDays($daysAgo)->toDateString(), trim($matches[2])];
+        }
+
+        if (preg_match('/^(\d{4}-\d{2}-\d{2})\b\s+(.+)$/u', $text, $matches) === 1) {
+            try {
+                $parsed = Carbon::createFromFormat('Y-m-d', $matches[1]);
+
+                if ($parsed !== null && $parsed->format('Y-m-d') === $matches[1]) {
+                    return [$parsed->toDateString(), trim($matches[2])];
+                }
+            } catch (\Throwable) {
+                return [null, $text];
+            }
+        }
+
+        return [null, $text];
+    }
+
+    /**
      * @param  Collection<int, FinancialAccount>  $accounts
      * @return ParsedTelegramTransaction
      */
     private function parseTransferDetails(
         int $amount,
+        ?string $transactedOn,
         string $remainingText,
         Collection $accounts,
         ?string $defaultAccountId,
@@ -306,6 +359,7 @@ final class TelegramMessageParser
         return [
             'type' => TransactionType::Transfer,
             'amount' => $amount,
+            'transacted_on' => $transactedOn,
             'note' => $cleanNote !== '' ? Str::limit($cleanNote, 500, '') : null,
             'account_id' => $originId,
             'destination_account_id' => $destinationId,

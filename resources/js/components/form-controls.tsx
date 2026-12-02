@@ -148,6 +148,7 @@ export function StatusMessage({ message }: { message?: string | null }) {
         'category-updated': 'Kategori berhasil diperbarui.',
         'category-archived': 'Kategori berhasil diarsipkan.',
         'transaction-created': 'Transaksi berhasil dicatat.',
+        'transaction-date-updated': 'Tanggal transaksi berhasil diperbarui.',
         'transaction-voided': 'Transaksi berhasil dibatalkan.',
         'budget-created': 'Budget berhasil dibuat.',
         'budget-updated': 'Budget berhasil diperbarui.',

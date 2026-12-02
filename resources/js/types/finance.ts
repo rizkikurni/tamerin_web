@@ -104,6 +104,7 @@ export type TransactionDetail = TransactionListItem & {
     void_reason: string | null;
     created_at: string;
     can_void: boolean;
+    can_update_date: boolean;
 };
 
 export type TransactionFilters = {

@@ -110,6 +110,7 @@ class TransactionController extends Controller
                         'type' => $transaction->category->type->value,
                     ],
                 'can_void' => Gate::allows('void', $transaction),
+                'can_update_date' => Gate::allows('updateDate', $transaction),
             ],
         ]);
     }

@@ -47,6 +47,13 @@ class TransactionPolicy
             && $transaction->obligationSettlement()->doesntExist();
     }
 
+    public function updateDate(User $user, Transaction $transaction): bool
+    {
+        return $this->view($user, $transaction)
+            && $transaction->status === TransactionStatus::Posted
+            && $transaction->obligationSettlement()->doesntExist();
+    }
+
     /**
      * Determine whether the user can delete the model.
      */

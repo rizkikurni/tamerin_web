@@ -336,3 +336,53 @@ test('user can update telegram preferences and disconnect from settings', functi
     expect($connection->fresh()?->isLinked())->toBeFalse()
         ->and($connection->fresh()?->telegram_chat_id)->toBeNull();
 });
+
+test('telegram bot supports kemarin prefix and inline transaction date update', function () {
+    $user = User::factory()->create();
+    $account = FinancialAccount::factory()->for($user)->create(['name' => 'BRI']);
+    Category::factory()->for($user)->create([
+        'name' => 'Makanan & Minuman',
+        'type' => CategoryType::Expense,
+    ]);
+
+    TelegramConnection::factory()->for($user)->create([
+        'telegram_chat_id' => '444555666',
+        'default_account_id' => $account->id,
+    ]);
+
+    $this->postJson(
+        route('webhooks.telegram'),
+        [
+            'update_id' => 6001,
+            'message' => [
+                'message_id' => 60,
+                'chat' => ['id' => 444555666],
+                'text' => 'kemarin 15rb warteg',
+            ],
+        ],
+        ['X-Telegram-Bot-Api-Secret-Token' => 'test-webhook-secret'],
+    )->assertSuccessful();
+
+    $transaction = Transaction::query()->whereBelongsTo($user)->firstOrFail();
+
+    expect($transaction->transacted_on->toDateString())->toBe('2026-11-24')
+        ->and($transaction->note)->toBe('warteg');
+
+    $this->postJson(
+        route('webhooks.telegram'),
+        [
+            'update_id' => 6002,
+            'callback_query' => [
+                'id' => 'cbq-date-1',
+                'data' => "ds:{$transaction->id}:2",
+                'message' => [
+                    'message_id' => 61,
+                    'chat' => ['id' => 444555666],
+                ],
+            ],
+        ],
+        ['X-Telegram-Bot-Api-Secret-Token' => 'test-webhook-secret'],
+    )->assertSuccessful();
+
+    expect($transaction->fresh()?->transacted_on->toDateString())->toBe('2026-11-23');
+});

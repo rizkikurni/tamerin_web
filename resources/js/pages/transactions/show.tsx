@@ -7,6 +7,7 @@ import {
     Clock3,
     FileText,
     Landmark,
+    Pencil,
     Tag,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -14,6 +15,7 @@ import type { ReactNode } from 'react';
 import { useState } from 'react';
 
 import { StatusMessage } from '@/components/form-controls';
+import EditTransactionDateDialog from '@/components/transactions/edit-transaction-date-dialog';
 import {
     formatRupiah,
     formatTransactionDate,
@@ -66,6 +68,7 @@ export default function TransactionShow({
     transaction: TransactionDetail;
 }) {
     const { flash } = usePage().props;
+    const [showEditDateDialog, setShowEditDateDialog] = useState(false);
     const [showVoidDialog, setShowVoidDialog] = useState(false);
     const config = transactionTypeConfig[transaction.type];
     const isVoided = transaction.status === 'voided';
@@ -144,9 +147,25 @@ export default function TransactionShow({
                         <div className="grid gap-x-8 md:grid-cols-2">
                             <div>
                                 <DetailRow icon={CalendarDays} label="Tanggal">
-                                    {formatTransactionDate(
-                                        transaction.transacted_on,
-                                    )}
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span>
+                                            {formatTransactionDate(
+                                                transaction.transacted_on,
+                                            )}
+                                        </span>
+                                        {transaction.can_update_date && (
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    setShowEditDateDialog(true)
+                                                }
+                                                className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-muted px-2.5 py-0.5 text-xs font-medium text-primary transition hover:border-primary/40 hover:bg-primary-soft"
+                                            >
+                                                <Pencil className="h-3 w-3" />
+                                                <span>Ubah</span>
+                                            </button>
+                                        )}
+                                    </div>
                                 </DetailRow>
                                 <DetailRow icon={Landmark} label="Akun">
                                     {accountDescription}
@@ -197,22 +216,45 @@ export default function TransactionShow({
                             </div>
                         )}
 
-                        {transaction.can_void && (
-                            <div className="flex justify-end border-t border-border/70 pt-5">
-                                <Button
-                                    type="button"
-                                    variant="danger"
-                                    size="sm"
-                                    onClick={() => setShowVoidDialog(true)}
-                                >
-                                    <Ban className="h-4 w-4" />
-                                    Batalkan Transaksi
-                                </Button>
+                        {(transaction.can_update_date ||
+                            transaction.can_void) && (
+                            <div className="flex flex-col gap-2 border-t border-border/70 pt-5 sm:flex-row sm:justify-end">
+                                {transaction.can_update_date && (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() =>
+                                            setShowEditDateDialog(true)
+                                        }
+                                    >
+                                        <CalendarDays className="h-4 w-4" />
+                                        Ubah Tanggal
+                                    </Button>
+                                )}
+                                {transaction.can_void && (
+                                    <Button
+                                        type="button"
+                                        variant="danger"
+                                        size="sm"
+                                        onClick={() => setShowVoidDialog(true)}
+                                    >
+                                        <Ban className="h-4 w-4" />
+                                        Batalkan Transaksi
+                                    </Button>
+                                )}
                             </div>
                         )}
                     </CardContent>
                 </Card>
             </div>
+
+            <EditTransactionDateDialog
+                open={showEditDateDialog}
+                transactionId={transaction.id}
+                currentDate={transaction.transacted_on}
+                onClose={() => setShowEditDateDialog(false)}
+            />
 
             <VoidTransactionDialog
                 open={showVoidDialog}

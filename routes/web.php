@@ -34,6 +34,7 @@ use App\Http\Controllers\Settings\TelegramIntegrationController;
 use App\Http\Controllers\Settings\UserPreferenceController;
 use App\Http\Controllers\SystemReminderController;
 use App\Http\Controllers\TransactionController;
+use App\Http\Controllers\UpdateTransactionDateController;
 use App\Http\Controllers\VoidInvestmentValuationController;
 use App\Http\Controllers\VoidSavingsContributionController;
 use App\Http\Controllers\VoidTransactionController;
@@ -87,6 +88,8 @@ Route::middleware('auth')->group(function (): void {
 
     Route::resource('transactions', TransactionController::class)
         ->only(['index', 'create', 'store', 'show']);
+    Route::patch('/transactions/{transaction}/date', UpdateTransactionDateController::class)
+        ->name('transactions.update-date');
     Route::patch('/transactions/{transaction}/void', VoidTransactionController::class)
         ->name('transactions.void');
 

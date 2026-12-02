@@ -251,3 +251,54 @@ test('a voided transaction cannot be voided again', function () {
         ])
         ->assertForbidden();
 });
+
+test('posted transaction date can be updated with an audit event while keeping balance intact', function () {
+    $user = User::factory()->create();
+    $account = FinancialAccount::factory()->for($user)->create(['opening_balance' => 1_000_000]);
+    $transaction = Transaction::factory()->expense()->for($user)->create([
+        'account_id' => $account->id,
+        'amount' => 150_000,
+        'transacted_on' => '2026-08-20',
+    ]);
+
+    $this->actingAs($user)
+        ->patch(route('transactions.update-date', $transaction), [
+            'transacted_on' => '2026-08-18',
+        ], [
+            'X-Request-ID' => 'request-update-transaction-date',
+        ])
+        ->assertRedirect(route('transactions.show', $transaction))
+        ->assertSessionHas('status', 'transaction-date-updated');
+
+    $transaction->refresh();
+    $auditEvent = AuditEvent::query()->sole();
+
+    expect($transaction->transacted_on->toDateString())->toBe('2026-08-18')
+        ->and((new AccountBalanceQuery)->calculate($account))->toBe(850_000)
+        ->and($auditEvent->action)->toBe('transaction.date_updated')
+        ->and($auditEvent->old_values['transacted_on'])->toBe('2026-08-20')
+        ->and($auditEvent->new_values['transacted_on'])->toBe('2026-08-18')
+        ->and($auditEvent->request_id)->toBe('request-update-transaction-date');
+});
+
+test('voided or foreign transactions cannot have their date updated', function () {
+    $user = User::factory()->create();
+    $voidedTransaction = Transaction::factory()->for($user)->voided()->create([
+        'transacted_on' => '2026-08-20',
+    ]);
+    $otherTransaction = Transaction::factory()->create([
+        'transacted_on' => '2026-08-20',
+    ]);
+
+    $this->actingAs($user)
+        ->patch(route('transactions.update-date', $voidedTransaction), [
+            'transacted_on' => '2026-08-19',
+        ])
+        ->assertForbidden();
+
+    $this->actingAs($user)
+        ->patch(route('transactions.update-date', $otherTransaction), [
+            'transacted_on' => '2026-08-19',
+        ])
+        ->assertForbidden();
+});

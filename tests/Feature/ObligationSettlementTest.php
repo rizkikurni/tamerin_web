@@ -197,5 +197,11 @@ test('transactions linked to settlements cannot be voided directly', function ()
         ])
         ->assertForbidden();
 
+    $this->actingAs($user)
+        ->patch(route('transactions.update-date', $transaction), [
+            'transacted_on' => '2026-08-15',
+        ])
+        ->assertForbidden();
+
     expect($transaction->refresh()->status)->toBe(TransactionStatus::Posted);
 });

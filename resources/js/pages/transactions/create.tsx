@@ -65,8 +65,9 @@ export default function CreateTransaction({
                                     Informasi transaksi
                                 </h1>
                                 <p className="mt-1 text-sm font-light text-muted-foreground">
-                                    Transaksi yang tersimpan tidak dapat diedit
-                                    atau dihapus permanen.
+                                    Nominal dan akun yang tersimpan bersifat
+                                    tetap, namun tanggal transaksi masih dapat
+                                    disesuaikan.
                                 </p>
                             </div>
                         </div>
